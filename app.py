@@ -1,5 +1,6 @@
 import re
 import streamlit as st
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation, localcontext, ROUND_HALF_UP
 
 # ---------------------------------------------------------
@@ -17,41 +18,27 @@ st.write(
     "**lãi suất đơn** hoặc **lãi suất kép**."
 )
 
-st.info(
-    "Nhập số tiền gốc, lãi suất (%/năm), thời hạn gửi và phương pháp tính. "
-    "Kết quả là số tiền dự kiến trước khi áp dụng các điều kiện riêng của ngân hàng."
-)
-
 
 # ---------------------------------------------------------
 # HÀM HỖ TRỢ
 # ---------------------------------------------------------
 def parse_principal(value: str) -> Decimal:
-    """
-    Đọc số tiền VND nguyên.
-    Chấp nhận: 1000000, 1.000.000 hoặc 1,000,000.
-    Không chấp nhận số âm, số thập phân hoặc ký tự chữ.
-    """
+    """Đọc số tiền VND nguyên, chấp nhận dấu chấm/phẩy phân cách hàng nghìn."""
     cleaned = value.strip().replace(" ", "")
-
     if not cleaned or not re.fullmatch(r"\d[\d.,]*", cleaned):
         raise ValueError("Vui lòng chỉ nhập số tiền dương, không nhập chữ hoặc số âm.")
 
-    # Dấu chấm/dấu phẩy chỉ được xem là dấu phân tách hàng nghìn.
     digits_only = cleaned.replace(".", "").replace(",", "")
-
     if not digits_only.isdigit():
         raise ValueError("Định dạng số tiền không hợp lệ.")
 
     amount = Decimal(digits_only)
     if amount <= 0:
         raise ValueError("Số tiền gửi phải lớn hơn 0.")
-
     return amount
 
 
 def format_vnd(value: Decimal) -> str:
-    """Làm tròn đến đồng gần nhất và định dạng theo cách viết Việt Nam."""
     rounded = value.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
     return f"{rounded:,.0f}".replace(",", ".") + " VND"
 
@@ -59,46 +46,91 @@ def format_vnd(value: Decimal) -> str:
 def calculate_simple_interest(
     principal: Decimal,
     annual_rate: Decimal,
-    time_in_years: Decimal,
+    days: int,
 ) -> tuple[Decimal, Decimal]:
-    """I = P × r × t; A = P + I."""
-    interest = principal * annual_rate * time_in_years
-    total = principal + interest
-    return interest, total
+    """Lãi đơn theo số ngày thực tế, quy ước 365 ngày/năm."""
+    interest = principal * annual_rate * Decimal(days) / Decimal("365")
+    return interest, principal + interest
 
 
 def calculate_compound_interest(
     principal: Decimal,
     annual_rate: Decimal,
-    time_in_years: Decimal,
+    days: int,
     periods_per_year: int,
 ) -> tuple[Decimal, Decimal]:
-    """A = P × (1 + r/n)^(n×t); I = A - P."""
+    """
+    Lãi kép theo công thức A=P(1+r/n)^(n*t), với t=days/365.
+    Với kỳ gửi không tròn chu kỳ, số kỳ được quy đổi dạng phân số để ước tính.
+    """
     n = Decimal(periods_per_year)
-    number_of_periods = n * time_in_years
-    periodic_rate = annual_rate / n
-
-    # Decimal giúp hạn chế sai số làm tròn trong phép tính tiền.
+    t = Decimal(days) / Decimal("365")
     with localcontext() as context:
         context.prec = 40
-        total = principal * (Decimal("1") + periodic_rate) ** number_of_periods
-        interest = total - principal
-
-    return interest, total
+        total = principal * (Decimal("1") + annual_rate / n) ** (n * t)
+        return total - principal, total
 
 
 # ---------------------------------------------------------
-# NHẬP DỮ LIỆU
+# NHẬP SỐ TIỀN (ĐẶT NGOÀI FORM ĐỂ GỢI Ý CẬP NHẬT NGAY)
 # ---------------------------------------------------------
-with st.form("savings_calculator"):
-    st.subheader("1. Thông tin khoản tiền gửi")
+st.subheader("1. Thông tin khoản tiền gửi")
 
-    principal_input = st.text_input(
-        "Số tiền gửi ban đầu (VND)",
-        value="100000000",
-        help="Có thể nhập 100000000, 100.000.000 hoặc 100,000,000.",
+principal_input = st.text_input(
+    "Số tiền gửi ban đầu (VND)",
+    value="100000000",
+    help="Có thể nhập 100000000, 100.000.000 hoặc 100,000,000.",
+    key="principal_input",
+)
+
+# Gợi ý định dạng tiền ngay bên dưới ô nhập
+try:
+    preview_amount = parse_principal(principal_input)
+    st.caption(f"💡 Số tiền bạn nhập: **{format_vnd(preview_amount)}**")
+except (ValueError, InvalidOperation):
+    if principal_input.strip():
+        st.caption("💡 Vui lòng nhập số tiền hợp lệ để xem gợi ý định dạng.")
+    else:
+        st.caption("💡 Ví dụ: nhập 100000000 để tương ứng 100.000.000 VND.")
+
+st.subheader("2. Ngày gửi và ngày rút tiền")
+
+today = date.today()
+date_col1, date_col2 = st.columns(2)
+
+with date_col1:
+    deposit_date = st.date_input(
+        "Ngày gửi tiền (Deposit date)",
+        value=today,
+        format="DD/MM/YYYY",
+        help="Ngày bắt đầu gửi tiền.",
+        key="deposit_date",
     )
 
+with date_col2:
+    withdraw_date = st.date_input(
+        "Ngày rút tiền (Withdraw date)",
+        value=today + timedelta(days=365),
+        min_value=deposit_date,
+        format="DD/MM/YYYY",
+        help="Ngày dự kiến rút tiền hoặc đáo hạn.",
+        key="withdraw_date",
+    )
+
+# Số ngày được tính trực tiếp từ hai ngày người dùng chọn
+holding_days = (withdraw_date - deposit_date).days
+
+if withdraw_date <= deposit_date:
+    st.error("Ngày rút tiền phải sau ngày gửi tiền.")
+elif holding_days > 0:
+    st.caption(
+        f"📅 Thời gian gửi dự kiến: **{holding_days} ngày** "
+        f"(từ {deposit_date.strftime('%d/%m/%Y')} đến {withdraw_date.strftime('%d/%m/%Y')})."
+    )
+
+st.subheader("3. Thông tin lãi suất")
+
+with st.form("savings_calculator"):
     col1, col2 = st.columns(2)
 
     with col1:
@@ -112,40 +144,17 @@ with st.form("savings_calculator"):
         )
 
     with col2:
-        term_value = st.number_input(
-            "Thời hạn gửi",
-            min_value=1,
-            max_value=6000,
-            value=12,
-            step=1,
+        method = st.selectbox(
+            "Phương pháp tính lãi",
+            ["Lãi suất đơn", "Lãi suất kép"],
         )
 
-    term_unit = st.selectbox(
-        "Đơn vị thời hạn",
-        ["Tháng", "Năm", "Ngày"],
-    )
-
-    st.subheader("2. Phương pháp tính lãi")
-
-    method = st.radio(
-        "Chọn phương pháp",
-        ["Lãi suất đơn", "Lãi suất kép"],
-        horizontal=True,
-    )
-
     frequency = None
-
     if method == "Lãi suất kép":
         frequency = st.selectbox(
             "Tần suất nhập lãi vào gốc",
-            [
-                "Hằng ngày",
-                "Hằng tháng",
-                "Hằng quý",
-                "Hằng năm",
-            ],
+            ["Hằng ngày", "Hằng tháng", "Hằng quý", "Hằng năm"],
             index=1,
-            help="Ví dụ: Hằng tháng nghĩa là lãi được nhập vào gốc sau mỗi tháng.",
         )
 
     submitted = st.form_submit_button(
@@ -156,7 +165,7 @@ with st.form("savings_calculator"):
 
 
 # ---------------------------------------------------------
-# XỬ LÝ VÀ HIỂN THỊ KẾT QUẢ
+# TÍNH TOÁN VÀ HIỂN THỊ
 # ---------------------------------------------------------
 if submitted:
     try:
@@ -165,29 +174,22 @@ if submitted:
         st.error(str(error))
         st.stop()
 
-    # Đổi thời hạn sang năm.
-    term = Decimal(int(term_value))
+    if withdraw_date <= deposit_date:
+        st.error("Ngày rút tiền phải sau ngày gửi tiền. Vui lòng kiểm tra lại.")
+        st.stop()
 
-    if term_unit == "Tháng":
-        time_in_years = term / Decimal("12")
-    elif term_unit == "Ngày":
-        time_in_years = term / Decimal("365")
-    else:
-        time_in_years = term
-
+    days = (withdraw_date - deposit_date).days
     annual_rate = Decimal(str(annual_rate_input)) / Decimal("100")
 
     try:
         if method == "Lãi suất đơn":
             interest, total_amount = calculate_simple_interest(
-                principal,
-                annual_rate,
-                time_in_years,
+                principal, annual_rate, days
             )
             calculation_note = (
-                "Lãi được tính trên số tiền gốc ban đầu, không nhập lãi vào gốc."
+                "Lãi đơn được tính trên tiền gốc ban đầu theo số ngày thực tế, "
+                "quy ước 365 ngày/năm."
             )
-
         else:
             periods_map = {
                 "Hằng ngày": 365,
@@ -195,77 +197,62 @@ if submitted:
                 "Hằng quý": 4,
                 "Hằng năm": 1,
             }
-            periods_per_year = periods_map[frequency]
-
             interest, total_amount = calculate_compound_interest(
-                principal,
-                annual_rate,
-                time_in_years,
-                periods_per_year,
+                principal, annual_rate, days, periods_map[frequency]
             )
             calculation_note = (
-                f"Lãi được nhập vào gốc theo chu kỳ {frequency.lower()}. "
-                "Nếu thời hạn không tròn chu kỳ, công thức sử dụng số kỳ quy đổi "
-                "theo thời gian gửi."
+                f"Lãi kép được tính với tần suất {frequency.lower()}. "
+                "Nếu thời gian gửi không tròn chu kỳ, ứng dụng quy đổi số kỳ "
+                "thành số thập phân để ước tính."
             )
-
     except (InvalidOperation, OverflowError, ValueError):
-        st.error("Không thể tính với dữ liệu này. Vui lòng kiểm tra lại thông tin.")
+        st.error("Không thể tính với dữ liệu này. Vui lòng kiểm tra lại.")
         st.stop()
 
     st.divider()
-    st.subheader("3. Kết quả tính toán")
+    st.subheader("4. Kết quả tính toán")
 
     result_col1, result_col2 = st.columns(2)
-
     with result_col1:
-        st.metric(
-            label="Tiền lãi dự kiến",
-            value=format_vnd(interest),
-        )
-
+        st.metric("Tiền lãi dự kiến", format_vnd(interest))
     with result_col2:
-        st.metric(
-            label="Tổng tiền nhận được",
-            value=format_vnd(total_amount),
-        )
+        st.metric("Tổng tiền nhận được", format_vnd(total_amount))
 
     st.success(f"### Tổng tiền gốc + lãi: {format_vnd(total_amount)}")
 
-    st.write("**Thông tin chi tiết**")
+    st.write("**Chi tiết khoản tiền gửi**")
+    st.table(
+        {
+            "Nội dung": [
+                "Tiền gốc ban đầu",
+                "Ngày gửi tiền",
+                "Ngày rút tiền",
+                "Thời gian gửi",
+                "Lãi suất năm",
+                "Phương pháp tính",
+                "Tiền lãi dự kiến",
+                "Tổng tiền nhận được",
+            ],
+            "Giá trị": [
+                format_vnd(principal),
+                deposit_date.strftime("%d/%m/%Y"),
+                withdraw_date.strftime("%d/%m/%Y"),
+                f"{days} ngày",
+                f"{annual_rate_input:.2f}%/năm",
+                method if method == "Lãi suất đơn" else f"{method} – {frequency.lower()}",
+                format_vnd(interest),
+                format_vnd(total_amount),
+            ],
+        }
+    )
 
-    detail_rows = {
-        "Nội dung": [
-            "Tiền gốc ban đầu",
-            "Lãi suất năm",
-            "Thời hạn gửi",
-            "Phương pháp tính",
-            "Tiền lãi dự kiến",
-            "Tổng tiền nhận được",
-        ],
-        "Giá trị": [
-            format_vnd(principal),
-            f"{annual_rate_input:.2f}%/năm",
-            f"{int(term_value)} {term_unit.lower()}",
-            (
-                method
-                if method == "Lãi suất đơn"
-                else f"{method} – {frequency.lower()}"
-            ),
-            format_vnd(interest),
-            format_vnd(total_amount),
-        ],
-    }
-
-    st.table(detail_rows)
     st.caption(calculation_note)
-
     st.warning(
-        "Lưu ý: Kết quả là ước tính theo công thức toán học. "
-        "Ứng dụng quy đổi 1 năm = 365 ngày và chưa tính thuế, phí, "
-        "làm tròn theo quy định ngân hàng, ngày nghỉ, ngày gửi thực tế, "
-        "tất toán trước hạn hoặc điều kiện sản phẩm tiền gửi. "
-        "Cách tính thực tế của ngân hàng có thể khác."
+        "Lưu ý: Đây là kết quả ước tính theo công thức toán học, chưa tính "
+        "thuế, phí, quy tắc làm tròn, lịch ngày làm việc, tất toán trước hạn "
+        "hoặc cách tính riêng của từng ngân hàng. Công thức lãi kép với kỳ "
+        "không tròn chu kỳ dùng số kỳ phân số, nên có thể khác cách ngân hàng "
+        "thực tế xử lý phần thời gian lẻ."
     )
 
 
@@ -277,7 +264,7 @@ with st.expander("📘 Xem công thức tính"):
         """
         **1. Lãi suất đơn**
 
-        - Tiền lãi: `I = P × r × t`
+        - Tiền lãi: `I = P × r × d / 365`
         - Tổng tiền nhận: `A = P + I`
 
         **2. Lãi suất kép**
@@ -285,14 +272,14 @@ with st.expander("📘 Xem công thức tính"):
         - Tổng tiền nhận: `A = P × (1 + r/n)^(n×t)`
         - Tiền lãi: `I = A − P`
 
-        **Ý nghĩa các ký hiệu:**
+        **Trong đó:**
 
         - `P`: Số tiền gốc ban đầu.
-        - `r`: Lãi suất năm ở dạng số thập phân. Ví dụ 5% = 0,05.
-        - `t`: Thời hạn gửi tính theo năm.
+        - `r`: Lãi suất năm ở dạng số thập phân (5% = 0,05).
+        - `d`: Số ngày từ ngày gửi đến ngày rút.
+        - `t`: Thời hạn gửi tính theo năm (`d/365`).
         - `n`: Số lần nhập lãi vào gốc trong một năm.
-        - `I`: Tiền lãi nhận được.
-        - `A`: Tổng tiền gốc và lãi.
+        - `I`: Tiền lãi; `A`: Tổng tiền gốc và lãi.
         """
     )
 
