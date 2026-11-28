@@ -190,7 +190,5 @@ with st.expander("📘 Công thức được sử dụng"):
 
 st.markdown("---")
 st.caption("Công cụ tham khảo học tập – không phải báo giá hay cam kết lợi nhuận của ngân hàng.")
-        )
-
     st.divider()
     st.subheader("3. Kết quả dự tính")
