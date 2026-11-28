@@ -190,7 +190,6 @@ with st.expander("📘 Công thức được sử dụng"):
 
 st.markdown("---")
 st.caption("Công cụ tham khảo học tập – không phải báo giá hay cam kết lợi nhuận của ngân hàng.")
-            "Các kỳ được quy đổi theo thời hạn gửi đã nhập."
         )
 
     st.divider()
