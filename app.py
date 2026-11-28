@@ -288,3 +288,38 @@ st.caption(
     "Ứng dụng phục vụ mục đích học tập và tham khảo, "
     "không phải công cụ báo giá hay cam kết lợi nhuận của ngân hàng."
 )
+st.subheader("3. Thông tin lãi suất")
+
+deposit_type = st.selectbox(
+    "Loại hình gửi tiết kiệm",
+    ["Có kỳ hạn", "Không kỳ hạn"]
+)
+
+if deposit_type == "Có kỳ hạn":
+    st.info("Áp dụng cho khoản tiền gửi có thời hạn xác định.")
+
+    term_rate = st.number_input(
+        "Lãi suất có kỳ hạn (%/năm)",
+        min_value=0.0,
+        max_value=100.0,
+        value=5.0,
+        step=0.1
+    )
+
+    method = st.selectbox(
+        "Phương pháp tính lãi",
+        ["Lãi suất đơn", "Lãi suất kép"]
+    )
+
+else:
+    st.info("Áp dụng cho khoản tiền gửi không có thời hạn cố định.")
+
+    non_term_rate = st.number_input(
+        "Lãi suất không kỳ hạn (%/năm)",
+        min_value=0.0,
+        max_value=100.0,
+        value=0.2,
+        step=0.1
+    )
+
+    method = "Lãi suất đơn"
